@@ -1,6 +1,7 @@
 """Versioned feedback endpoints, ownership enforcement, and uniform errors."""
 
 import hashlib
+import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -14,6 +15,7 @@ from starlette.exceptions import HTTPException
 from .config import Identity, Settings
 from .db import Database
 from .models import Category, ErrorEnvelope, Feedback, FeedbackInput, FeedbackList, Health
+from .reliability import RequestPolicyMiddleware, SlidingLimiter
 
 HEADER = APIKeyHeader(name="X-API-Key", auto_error=False, scheme_name="ApiKeyAuth")
 
@@ -37,8 +39,14 @@ def error_response(status, headers=None):
     )
 
 def responses(*statuses):
-    return {status: {"model": ErrorEnvelope, "description": ERRORS[status][1]}
-            for status in statuses}
+    result = {status: {"model": ErrorEnvelope, "description": ERRORS[status][1]}
+              for status in statuses}
+    if 429 in result:
+        result[429]["headers"] = {"Retry-After": {
+            "description": "Seconds until the next request is admitted",
+            "schema": {"type": "integer", "minimum": 1},
+        }}
+    return result
 
 def create_app(settings: Settings) -> FastAPI:
     db = Database(settings.db_path)
@@ -55,6 +63,8 @@ def create_app(settings: Settings) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.db = db
+    limiter = SlidingLimiter(settings.requests_per_minute)
+    app.add_middleware(RequestPolicyMiddleware, max_body_bytes=settings.max_body_bytes)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
@@ -70,7 +80,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unexpected_error(request, exc):
-        return error_response(500)
+        return error_response(500, {"X-Request-ID": request.scope.get("request_id", "")})
 
     def authenticate(key: Annotated[str | None, Depends(HEADER)]) -> Identity:
         if not key:
@@ -78,6 +88,9 @@ def create_app(settings: Settings) -> FastAPI:
         identity = key_index.get(hashlib.sha256(key.encode()).digest())
         if identity is None:
             raise HTTPException(401)
+        allowed, retry = limiter.allow((identity.user_id, identity.role))
+        if not allowed:
+            raise HTTPException(429, headers={"Retry-After": str(retry)})
         return identity
 
     def require_role(actor: Identity, role: str):
@@ -92,13 +105,13 @@ def create_app(settings: Settings) -> FastAPI:
         return {"status": "ok"}
 
     @app.post("/v1/feedback", status_code=201, response_model=Feedback,
-              responses=responses(401, 403, 422, 503, 500), tags=["Feedback"])
+              responses=responses(401, 403, 413, 422, 429, 503, 500), tags=["Feedback"])
     def submit(body: FeedbackInput, actor: Auth):
         require_role(actor, "user")
         return db.create(actor.user_id, body.category.value, body.rating, body.message)
 
     @app.get("/v1/feedback", response_model=FeedbackList,
-             responses=responses(401, 403, 422, 503, 500), tags=["Feedback"])
+             responses=responses(401, 403, 422, 429, 503, 500), tags=["Feedback"])
     def own_feedback(
         actor: Auth, limit: Annotated[int, Query(ge=1, le=100)] = 20,
         offset: Annotated[int, Query(ge=0, le=10000)] = 0,
@@ -108,7 +121,7 @@ def create_app(settings: Settings) -> FastAPI:
                 "limit": limit, "offset": offset}
 
     @app.get("/v1/feedback/{feedback_id}", response_model=Feedback,
-             responses=responses(401, 404, 422, 503, 500), tags=["Feedback"])
+             responses=responses(401, 404, 422, 429, 503, 500), tags=["Feedback"])
     def detail(actor: Auth, feedback_id: Annotated[int, Path(ge=1)]):
         item = db.get(feedback_id)
         if item is None or (actor.role != "admin" and item["owner_id"] != actor.user_id):
@@ -116,7 +129,7 @@ def create_app(settings: Settings) -> FastAPI:
         return item
 
     @app.get("/v1/admin/feedback", response_model=FeedbackList,
-             responses=responses(401, 403, 422, 503, 500), tags=["Admin"])
+             responses=responses(401, 403, 422, 429, 503, 500), tags=["Admin"])
     def admin_feedback(
         actor: Auth, category: Category | None = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -126,7 +139,29 @@ def create_app(settings: Settings) -> FastAPI:
         return {"items": db.list(category=category.value if category else None,
                                  limit=limit, offset=offset), "limit": limit, "offset": offset}
 
+    original_openapi = app.openapi
+
+    def documented_openapi():
+        schema = original_openapi()
+        for path in schema["paths"].values():
+            for operation in path.values():
+                for response in operation["responses"].values():
+                    response.setdefault("headers", {})["X-Request-ID"] = {
+                        "description": "Server-generated correlation identifier",
+                        "schema": {"type": "string"},
+                    }
+        return schema
+
+    app.openapi = documented_openapi
     return app
 
 def create_from_env():
+    # Uvicorn's normal access log is disabled by the deployment command.
+    # One dedicated handler emits only sanitized JSON request records.
+    request_logger = logging.getLogger("campus_feedback.requests")
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    request_logger.handlers = [handler]
+    request_logger.setLevel(logging.INFO)
+    request_logger.propagate = False
     return create_app(Settings.from_env())
