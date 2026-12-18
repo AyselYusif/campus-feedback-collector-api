@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-18T14:17:34.105+00:00","event":"http_request","request_id":"685db8d108f7447fa9ad9c2334e4dbea","method":"GET","route":"/v1/health","status":200,"duration_ms":7.992}
+{"timestamp":"2026-12-18T14:17:34.113+00:00","event":"http_request","request_id":"267e4573de3d49cfbacd1a445f1e6936","method":"POST","route":"/v1/feedback","status":201,"duration_ms":4.451}
+{"timestamp":"2026-12-18T14:17:34.116+00:00","event":"http_request","request_id":"7a4996b1eecd4c86aa8002f8139104a9","method":"GET","route":"/v1/feedback/{feedback_id}","status":200,"duration_ms":1.78}
+{"timestamp":"2026-12-18T14:17:34.120+00:00","event":"http_request","request_id":"ca9f08a5ebd64498baf0d40adbb9bd72","method":"GET","route":"/v1/admin/feedback","status":200,"duration_ms":2.609}
