@@ -1,0 +1,11 @@
+{
+  "synthetic_rows": 500,
+  "health_probes": 100,
+  "health_passed": 100,
+  "get_requests": 100,
+  "p95_ms": 3.59,
+  "max_ms": 10.73,
+  "target_p95_ms": 250,
+  "target_health_success_pct": 99.5,
+  "method": "sequential in-process TestClient; fixture excluded"
+}

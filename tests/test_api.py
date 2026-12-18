@@ -142,3 +142,10 @@ def test_env_configuration(monkeypatch,tmp_path):
         monkeypatch.setenv("API_KEYS_JSON",invalid)
         with pytest.raises(ValueError):
             Settings.from_env()
+
+def test_committed_openapi_is_runtime_contract(context):
+    from pathlib import Path
+    spec = json.loads((Path(__file__).resolve().parents[1]/"docs"/"openapi.json").read_text())
+    assert spec == context[1].openapi()
+    assert "413" in spec["paths"]["/v1/feedback"]["post"]["responses"]
+    assert "429" in spec["paths"]["/v1/feedback"]["get"]["responses"]

@@ -1,0 +1,10 @@
+* a61019f build: add OpenAPI contract, CI and Docker delivery with actual verification evidence
+* fa820e2 feat: add bounded request bodies, sliding-window rate limiting and correlated JSON logs
+* 2f06159 ci: establish push and pull-request checks and container packaging with core API
+* 82db5c7 test: verify API authorization, validation, persistence and error contract
+* 2d64060 feat: implement versioned API, validated schemas, SQLite and scoped API-key authentication
+* 9df54cb chore: initialize repository, dependency pins and engineering configuration
+  feature/api
+* feature/delivery
+  feature/reliability
+  main
